@@ -1,41 +1,84 @@
 package com.example.proyectobd2.services;
 
-import com.example.proyectobd2.dto.CreateDepositoRequest;
-import com.example.proyectobd2.models.Deposito;
-import com.example.proyectobd2.structures.LinkedList;
+import com.example.proyectobd2.dto.DepositoRequest;
+import com.example.proyectobd2.repositories.DepositoRepository;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
-import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class DepositoService {
 
-    private final LinkedList<Deposito> depositos = new LinkedList<>();
-    private Long siguienteId = 1L;
+    private final DepositoRepository depositos;
 
-    public DepositoService() {
-        depositos.add(new Deposito(siguienteId++, "Tanque Centro", 50000.0, 32000.0,
-                "Tanque elevado", "Calle 5 de Mayo", LocalDate.of(2020, 3, 15), "operando", 1L));
-        depositos.add(new Deposito(siguienteId++, "Cisterna La Paz", 30000.0, 5000.0,
-                "Cisterna", "Av. Juarez", LocalDate.of(2019, 8, 1), "nivel bajo", 2L));
-        depositos.add(new Deposito(siguienteId++, "Tanque San Manuel", 40000.0, 28000.0,
-                "Tanque superficial", "Av. San Claudio", LocalDate.of(2021, 1, 20), "operando", 3L));
+    public DepositoService(DepositoRepository depositos) {
+        this.depositos = depositos;
     }
 
-    public List<Deposito> obtenerTodos() {
-        return depositos.toList();
+    public List<Map<String, Object>> obtenerTodos() {
+        List<Map<String, Object>> lista = depositos.listar();
+        for (Map<String, Object> deposito : lista) {
+            completar(deposito);
+        }
+        return lista;
     }
 
-    public Deposito obtenerPorId(Long id) {
-        return depositos.find(d -> d.getId().equals(id));
+    public Map<String, Object> obtenerPorId(int id) {
+        List<Map<String, Object>> filas = depositos.buscar(id);
+        if (filas.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "El depósito no existe");
+        }
+        return completar(filas.get(0));
     }
 
-    public Deposito crear(CreateDepositoRequest request) {
-        Deposito deposito = new Deposito(siguienteId++, request.nombreDeposito(),
-                request.capacidadLitros(), request.nivelActualLitros(), request.tipoDeposito(),
-                request.ubicacion(), request.fechaInstalacion(), request.estado(), request.coloniaId());
-        depositos.add(deposito);
+    @Transactional
+    public Map<String, Object> crear(DepositoRequest request) {
+        validarNivel(request);
+        int id = depositos.crear(buscarColonia(request.colonia()), request);
+        return obtenerPorId(id);
+    }
+
+    @Transactional
+    public Map<String, Object> actualizar(int id, DepositoRequest request) {
+        validarNivel(request);
+        if (depositos.actualizar(id, buscarColonia(request.colonia()), request) == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "El depósito no existe");
+        }
+        return obtenerPorId(id);
+    }
+
+    // Si el depósito tiene sensores o abastecimientos, la base no lo deja borrar (responde 400)
+    public void eliminar(int id) {
+        if (depositos.eliminar(id) == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "El depósito no existe");
+        }
+    }
+
+    private void validarNivel(DepositoRequest request) {
+        if (request.nivelActualLitros().compareTo(request.capacidadLitros()) > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "El nivel no puede ser mayor que la capacidad");
+        }
+    }
+
+    private int buscarColonia(String nombre) {
+        List<Integer> ids = depositos.idsDeColonia(nombre.trim());
+        if (ids.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La colonia " + nombre + " no existe");
+        }
+        return ids.get(0);
+    }
+
+    // Agrega al depósito sus sensores, lecturas y abastecimientos
+    private Map<String, Object> completar(Map<String, Object> deposito) {
+        int id = (Integer) deposito.get("id");
+        deposito.put("sensores", depositos.sensoresDe(id));
+        deposito.put("lecturas", depositos.lecturasDe(id));
+        deposito.put("abastecimientos", depositos.abastecimientosDe(id));
         return deposito;
     }
 }
