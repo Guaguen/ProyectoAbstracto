@@ -1,68 +1,72 @@
 package com.example.proyectobd2.services;
 
-import com.example.proyectobd2.dto.CreateReporteRequest;
-import com.example.proyectobd2.models.Reporte;
-import com.example.proyectobd2.structures.LinkedList;
-import com.example.proyectobd2.structures.Queue;
+import com.example.proyectobd2.dto.ReporteRequest;
+import com.example.proyectobd2.repositories.ReporteRepository;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
-import java.time.LocalDate;
-import java.time.LocalTime;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class ReporteService {
 
-    private final LinkedList<Reporte> reportes = new LinkedList<>();
-    private final Queue<Reporte> pendientes = new Queue<>();
-    private Long siguienteId = 1L;
+    private final ReporteRepository reportes;
 
-    public ReporteService() {
-        registrar(new Reporte(siguienteId++, "Fuga en calle principal",
-                "Sale agua de la banqueta desde hace dos dias",
-                LocalDate.of(2026, 11, 10), LocalTime.of(9, 30), "Calle 5 de Mayo #120",
-                "fuga1.jpg", "alta", "pendiente", 3L, 1L));
-        registrar(new Reporte(siguienteId++, "Sin agua desde ayer",
-                "No llega agua a la vivienda desde el lunes",
-                LocalDate.of(2026, 11, 11), LocalTime.of(14, 15), "Av. Juarez #45",
-                "sinagua.jpg", "media", "pendiente", 3L, 2L));
-        registrar(new Reporte(siguienteId++, "Agua turbia",
-                "El agua sale de color cafe",
-                LocalDate.of(2026, 11, 12), LocalTime.of(8, 0), "Av. San Claudio #300",
-                "turbia.jpg", "alta", "pendiente", 3L, 3L));
+    public ReporteService(ReporteRepository reportes) {
+        this.reportes = reportes;
     }
 
-    private void registrar(Reporte reporte) {
-        reportes.add(reporte);
-        pendientes.enqueue(reporte);
-    }
-
-    public List<Reporte> obtenerTodos() {
-        return reportes.toList();
-    }
-
-    public Reporte obtenerPorId(Long id) {
-        return reportes.find(r -> r.getId().equals(id));
-    }
-
-    public Reporte crear(CreateReporteRequest request) {
-        Reporte reporte = new Reporte(siguienteId++, request.titulo(), request.descripcion(),
-                LocalDate.now(), LocalTime.now().withNano(0), request.ubicacion(),
-                request.fotografia(), request.nivelPrioridad(), "pendiente",
-                request.usuarioId(), request.coloniaId());
-        registrar(reporte);
-        return reporte;
-    }
-
-    public List<Reporte> obtenerPendientes() {
-        return pendientes.toList();
-    }
-
-    public Reporte atenderSiguiente() {
-        Reporte reporte = pendientes.dequeue();
-        if (reporte != null) {
-            reporte.setEstado("en atencion");
+    public List<Map<String, Object>> obtenerTodos() {
+        List<Map<String, Object>> lista = reportes.listar();
+        for (Map<String, Object> reporte : lista) {
+            completar(reporte);
         }
+        return lista;
+    }
+
+    public Map<String, Object> obtenerPorId(int id) {
+        List<Map<String, Object>> filas = reportes.buscar(id);
+        if (filas.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "El reporte no existe");
+        }
+        return completar(filas.get(0));
+    }
+
+    @Transactional
+    public Map<String, Object> crear(int idUsuario, ReporteRequest request) {
+        int id = reportes.crear(idUsuario, request);
+        reportes.vincularVivienda(id, request.idVivienda());
+        return obtenerPorId(id);
+    }
+
+    @Transactional
+    public Map<String, Object> actualizar(int id, ReporteRequest request) {
+        if (reportes.actualizar(id, request) == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "El reporte no existe");
+        }
+        reportes.quitarViviendas(id);
+        reportes.vincularVivienda(id, request.idVivienda());
+        return obtenerPorId(id);
+    }
+
+    // Antes de borrar el reporte se borran sus viviendas y asignaciones, que dependen de él
+    @Transactional
+    public void eliminar(int id) {
+        reportes.quitarViviendas(id);
+        reportes.quitarAsignaciones(id);
+        if (reportes.eliminar(id) == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "El reporte no existe");
+        }
+    }
+
+    // Agrega al reporte sus viviendas afectadas y sus asignaciones
+    private Map<String, Object> completar(Map<String, Object> reporte) {
+        int id = (Integer) reporte.get("id");
+        reporte.put("viviendas", reportes.viviendasDe(id));
+        reporte.put("asignaciones", reportes.asignacionesDe(id));
         return reporte;
     }
 }
